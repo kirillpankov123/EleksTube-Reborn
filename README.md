@@ -17,16 +17,40 @@ Unofficial firmware for the **EleksTube IPS PR1** (Gen2, ESP32, 4 MB). Four scre
 
 ## On the clock
 
-- Six faces drawn in code — Neon, LED, VFD, Thin, CRT and Pixel.
-- Put a widget at each end or both on the same side. Choose from date, weekday, week, month calendar and seconds.
-- Dim the digits on a schedule and optionally switch to red at night.
-- Nine animations span all six screens. An RGB LED behind each display shines backwards and follows the animation.
+### Six clock faces
+
+The clock draws every digit and widget in code. Each face has its own matching calendar.
+
+- **Neon** — warm orange segments glow like bent neon tubes.
+- **LED** — a 5 × 7 grid of round lights forms each digit.
+- **VFD** — the cyan glow of a vacuum fluorescent display, with a red option inspired by vintage car stereos.
+- **Thin** — fine, pale strokes leave plenty of space around each digit.
+- **CRT** — a green terminal with visible scanlines. Weekends glow amber on the calendar.
+- **Pixel** — chunky pixels with a coloured shadow. Choose Classic, Red or Green, or dial in your own hue with Custom.
+
+**Side screens.** Each can show the date, a weekday, a week strip with today highlighted, a monthly calendar or seconds. Put one widget at each end or group them together on the left or right.
+
+**Night mode.** Dim the digits on a schedule and optionally switch the whole palette to red.
+
+![Six clock faces and side widget options](docs/img/faces-widgets.png)
+
+### Nine animated effects
+
+An RGB LED behind each display shines backwards, casting a halo around the screen. In Ambient mode, the colour and brightness of each halo follow the animation.
+
+- **Matrix** — columns of green symbols fall down the screens. Individual characters flicker and change in the fading trails.
+- **Warp** — the view from the cockpit as you accelerate. Stars rush out from the centre and stretch into streaks of light.
+- **Waves** — three coloured waves cross all six displays. Their motion accounts for the gaps between the tubes.
+- **Rocket** — a rocket flies through a star field. Watch for the occasional satellite or fireball.
+- **Lava** — blobs of glowing wax merge and split in a lava lamp. Choose from seven palettes, from Classic to Candy.
+- **Fire** — each tube has its own flame. The light behind it flickers in sync.
+- **Snow** — flakes fall at different speeds and drift sideways in gusts of wind.
+- **Aurora** — three translucent curtains of northern lights ripple against a sky of twinkling stars.
+- **Jelly** — jellyfish contract their bells, then glide. Their tentacles trace the path they just took.
 
 | Waves | Aurora | Rocket |
 |:---:|:---:|:---:|
 | ![Waves](docs/img/waves.gif) | ![Aurora](docs/img/aurora.gif) | ![Rocket](docs/img/rocket.gif) |
-
-![Six clock faces and side widget options](docs/img/faces-widgets.png)
 
 <details>
 <summary>Clock faces, effects and on-device menu in the simulator</summary>
