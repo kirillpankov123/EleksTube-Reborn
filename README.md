@@ -4,7 +4,7 @@
 
 Unofficial firmware for the **EleksTube IPS PR1** (Gen2, ESP32, 4 MB). Four screens show hours and minutes. Use the other two for a weekday strip and a monthly calendar, or bring the seconds back.
 
-**1.4.0-rc1** · Release candidate. Hardware testing is in progress. This image has not been tested on other revisions.
+**1.4.0-rc1** · Release candidate. On one PR1 we verified a clean USB install, opening and closing web setup, offline startup from the RTC and switching through all six faces. Wi-Fi setup, MQTT and crash recovery still need testing on this build. Other revisions are untested.
 
 ![EleksTube PR1 · VFD](docs/img/pr1-vfd.jpg)
 
