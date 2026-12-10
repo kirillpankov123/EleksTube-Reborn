@@ -82,7 +82,7 @@ void MQTTReportWiFiSignal();
 void MQTTReportStatus(bool forceUpdate);
 
 // Home Assistant mode functions.
-bool MQTTReportDiscovery();
+static bool publishDiscoveryItem(uint8_t item);
 bool MQTTReportAvailability(const char *status);
 
 // Helper functions.
@@ -102,7 +102,8 @@ char outbuf[64];
 #if defined(MQTT_HOME_ASSISTANT) && defined(WEB_SETUP_PORTAL)
 // Extra Home Assistant entities of the web setup build (timezone, night dimming).
 static void extraSubscribe();
-static bool extraReportDiscovery(JsonDocument &discovery, const char *deviceName);
+static uint8_t extraDiscoveryCount();
+static bool extraReportDiscovery(JsonDocument &discovery, const char *deviceName, uint8_t i);
 static bool extraHandleCommand(const char *topic, byte *payload, unsigned int length);
 static void extraReportState(bool force);
 extern uint32_t lastMQTTCommandExecuted;
@@ -112,7 +113,45 @@ uint32_t lastTimeSent = (uint32_t)(MQTT_REPORT_STATUS_EVERY_SEC * -1000);
 uint32_t LastTimeTriedToConnect = 0;
 
 bool MQTTConnected = false;     // Show connection status on the clock's LCD
-bool discoveryReported = false; // Initial state of discovery messages sent to HA
+#ifdef MQTT_HOME_ASSISTANT
+// Publish at most one entity per pass. The original blocking discovery loop
+// stopped button polling for 2.22 seconds on a PR1, even on a fast broker.
+static uint8_t discoveryItem = 0;
+static uint32_t discoverySince = 0, discoveryWait = 0;
+static bool discoveryReported = false;
+static void queueDiscovery(uint32_t wait)
+{
+  discoveryItem = 0;
+  discoverySince = millis();
+  discoveryWait = wait;
+  discoveryReported = false;
+}
+
+static void serviceDiscovery()
+{
+  if (discoveryReported || millis() - discoverySince < discoveryWait)
+    return;
+  uint8_t count = 7;
+#ifdef WEB_SETUP_PORTAL
+  count += extraDiscoveryCount();
+#endif
+  if (discoveryItem == count)
+  {
+    discoveryReported = MQTTReportAvailability(MQTT_ALIVE_MSG_ONLINE);
+    if (discoveryReported)
+      Serial.println("Discovery messages sent!");
+    discoveryWait = 1000;
+  }
+  else if (publishDiscoveryItem(discoveryItem))
+  {
+    ++discoveryItem;
+    discoveryWait = discoveryItem == count ? 120 : 150;
+  }
+  else
+    discoveryWait = 1000; // retry this item without a busy loop
+  discoverySince = millis();
+}
+#endif
 bool availabilityReported = false;
 
 // Commands from server for plain MQTT mode.
@@ -594,6 +633,7 @@ bool MQTTStart(bool restart)
 #endif // MQTT_PLAIN_ENABLED
 
 #ifdef MQTT_HOME_ASSISTANT
+    queueDiscovery(150);
     MQTTclient.subscribe(MQTT_TOPIC_HASTATUS); // Subscribe to homeassistant/status for receiving LWT and Birth messages from Home Assistant
     MQTTclient.subscribe(concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicFront, "/set", ""));
     MQTTclient.subscribe(concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicBack, "/set", ""));
@@ -718,23 +758,12 @@ void MQTTCallback(char *topic, byte *payload, unsigned int length)
   {
     if (strcmp(message, "online") == 0)
     {
-      uint16_t randomDelay = random(100, 400);
-      Serial.printf("Detected Home Assistant online status, delaying discovery for %u ms...\n", randomDelay);
-      delay(randomDelay);
-      discoveryReported = MQTTReportDiscovery();
-      if (discoveryReported)
-      {
-        Serial.println("Discovery messages sent!");
-      }
-      else
-      {
-        Serial.println("ERROR: Failure while (re-)sending discovery messages!");
-      }
+      queueDiscovery(random(100, 400));
     }
     else if (strcmp(message, "offline") == 0)
     {
       Serial.println("Detected Home Assistant offline status!");
-      discoveryReported = false;
+      discoveryReported = true; // wait for its next online announcement
     }
     else
     {
@@ -919,10 +948,13 @@ void MQTTCallback(char *topic, byte *payload, unsigned int length)
 #endif
 } // end of MQTTCallback
 
-void MQTTLoopFrequently()
+void MQTTLoopFrequently(bool allowReconnect)
 {
-  MQTTclient.loop();
-  checkIfMQTTIsConnected();
+  MQTTclient.loop(); // service an established session even while navigating
+  if (allowReconnect)
+    checkIfMQTTIsConnected();
+  else
+    MQTTConnected = MQTTclient.connected();
 }
 
 void MQTTLoopInFreeTime()
@@ -1008,19 +1040,7 @@ void MQTTReportBackOnChange()
 #endif
 #ifdef MQTT_HOME_ASSISTANT
     // Home Assistant reporting
-    if (!discoveryReported) // Check if discovery messages are already sent
-    {
-#ifdef DEBUG_OUTPUT_MQTT
-      Serial.println("");
-      Serial.println("DEBUG: Discovery messages not sent yet!");
-      Serial.println("DEBUG: Sending discovery messages...");
-#endif
-      discoveryReported = MQTTReportDiscovery();
-      if (!discoveryReported)
-      {
-        Serial.println("ERROR: Failure while sending discovery messages!");
-      }
-    }
+    serviceDiscovery();
     MQTTReportState(false); // Report only the device states which changed
 #endif
   }
@@ -1035,27 +1055,12 @@ void MQTTPeriodicReportBack()
     Serial.println("DEBUG: Sending periodic MQTT report...");
 #endif
     MQTTConnected = MQTTclient.connected(); // Check regularly if still connected to the MQTT broker
-#ifdef MQTT_HOME_ASSISTANT
-    if (!discoveryReported) // Check if discovery messages are already sent
-    {
-#ifdef DEBUG_OUTPUT_MQTT
-      Serial.println("");
-      Serial.println("DEBUG: Discovery messages not sent yet!");
-      Serial.println("DEBUG: Sending discovery messages...");
-#endif
-      discoveryReported = MQTTReportDiscovery();
-      if (!discoveryReported)
-      {
-        Serial.println("ERROR: Failure while sending discovery messages!");
-      }
-    }
-#endif
     MQTTReportBackEverything(true); // Report all device states
   }
 }
 
 #ifdef MQTT_HOME_ASSISTANT
-bool MQTTReportDiscovery()
+static bool publishDiscoveryItem(uint8_t item)
 {
   JsonDocument discovery;
 
@@ -1084,232 +1089,217 @@ bool MQTTReportDiscovery()
   snprintf(DeviceNameForHA, sizeof(DeviceNameForHA), "%s", DEVICE_MODEL);
 #endif // ENABLE_HA_DEVICE_NAME_SUFFIX
 
-  // Main Light.
-  discovery.clear();
-  discovery["device"]["identifiers"][0] = UniqueDeviceName;
-  discovery["device"]["manufacturer"] = DEVICE_MANUFACTURER;
-  discovery["device"]["model"] = DEVICE_MODEL;
-  discovery["device"]["name"] = DeviceNameForHA;
-  discovery["device"]["sw_version"] = FIRMWARE_VERSION;
-  discovery["device"]["hw_version"] = DEVICE_HW_VERSION;
-  discovery["device"]["connections"][0][0] = "mac";
-  discovery["device"]["connections"][0][1] = WiFi.macAddress();
-  discovery["unique_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicFront, "", "", "", "");
-  discovery["object_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicFront, "", "", "", "");
-  discovery["availability_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", MQTT_ALIVE_TOPIC, "", "");
-  discovery["name"] = "Main";
-  discovery["icon"] = "mdi:clock-digital";
-  discovery["schema"] = "json";
-  discovery["state_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicFront, "", "");
-  discovery["json_attributes_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicFront, "", "");
-  discovery["command_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicFront, "/set", "");
-  discovery["supported_color_modes"][0] = "brightness";
-  discovery["brightness"] = true;
-  discovery["brightness_scale"] = MQTT_BRIGHTNESS_MAIN_MAX;
-  discovery["effect"] = true;
-  for (size_t i = 1; i <= tfts.NumberOfClockFaces; i++)
+  switch (item)
   {
-    discovery["effect_list"][i - 1] = tfts.clockFaceToName(i);
-  }
+  case 0:
+    // Main Light.
+    discovery.clear();
+    discovery["device"]["identifiers"][0] = UniqueDeviceName;
+    discovery["device"]["manufacturer"] = DEVICE_MANUFACTURER;
+    discovery["device"]["model"] = DEVICE_MODEL;
+    discovery["device"]["name"] = DeviceNameForHA;
+    discovery["device"]["sw_version"] = FIRMWARE_VERSION;
+    discovery["device"]["hw_version"] = DEVICE_HW_VERSION;
+    discovery["device"]["connections"][0][0] = "mac";
+    discovery["device"]["connections"][0][1] = WiFi.macAddress();
+    discovery["unique_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicFront, "", "", "", "");
+    discovery["object_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicFront, "", "", "", "");
+    discovery["availability_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", MQTT_ALIVE_TOPIC, "", "");
+    discovery["name"] = "Main";
+    discovery["icon"] = "mdi:clock-digital";
+    discovery["schema"] = "json";
+    discovery["state_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicFront, "", "");
+    discovery["json_attributes_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicFront, "", "");
+    discovery["command_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicFront, "/set", "");
+    discovery["supported_color_modes"][0] = "brightness";
+    discovery["brightness"] = true;
+    discovery["brightness_scale"] = MQTT_BRIGHTNESS_MAIN_MAX;
+    discovery["effect"] = true;
+    for (size_t i = 1; i <= tfts.NumberOfClockFaces; i++)
+    {
+      discovery["effect_list"][i - 1] = tfts.clockFaceToName(i);
+    }
 
-  delay(150);
-  if (!MQTTPublish(concat7_into(outbuf, "homeassistant/light/", UniqueDeviceName, "/", TopicFront, "/config", "", ""), &discovery, MQTT_HOME_ASSISTANT_RETAIN_DISCOVERY_MESSAGES))
-    return false;
+    return MQTTPublish(concat7_into(outbuf, "homeassistant/light/", UniqueDeviceName, "/", TopicFront, "/config", "", ""), &discovery, MQTT_HOME_ASSISTANT_RETAIN_DISCOVERY_MESSAGES);
+  case 1:
+    // Back Light.
+    discovery.clear();
+    discovery["device"]["identifiers"][0] = UniqueDeviceName;
+    discovery["device"]["manufacturer"] = DEVICE_MANUFACTURER;
+    discovery["device"]["model"] = DEVICE_MODEL;
+    discovery["device"]["name"] = DeviceNameForHA;
+    discovery["device"]["sw_version"] = FIRMWARE_VERSION;
+    discovery["device"]["hw_version"] = DEVICE_HW_VERSION;
+    discovery["device"]["connections"][0][0] = "mac";
+    discovery["device"]["connections"][0][1] = WiFi.macAddress();
+    discovery["unique_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicBack, "", "", "", "");
+    discovery["object_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicBack, "", "", "", "");
+    discovery["availability_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", MQTT_ALIVE_TOPIC, "", "");
+    discovery["name"] = "Back";
+    discovery["icon"] = "mdi:television-ambient-light";
+    discovery["schema"] = "json";
+    discovery["state_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicBack, "", "");
+    discovery["json_attributes_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicBack, "", "");
+    discovery["command_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicBack, "/set", "");
+    discovery["brightness"] = true;
+    discovery["brightness_scale"] = MQTT_BRIGHTNESS_BACK_MAX;
+    discovery["supported_color_modes"][0] = "hs";
+    discovery["effect"] = true;
+    for (size_t i = 0; i < backlights.num_patterns; i++)
+    {
+      discovery["effect_list"][i] = backlights.patterns_str[i];
+    }
 
-  // Back Light.
-  discovery.clear();
-  discovery["device"]["identifiers"][0] = UniqueDeviceName;
-  discovery["device"]["manufacturer"] = DEVICE_MANUFACTURER;
-  discovery["device"]["model"] = DEVICE_MODEL;
-  discovery["device"]["name"] = DeviceNameForHA;
-  discovery["device"]["sw_version"] = FIRMWARE_VERSION;
-  discovery["device"]["hw_version"] = DEVICE_HW_VERSION;
-  discovery["device"]["connections"][0][0] = "mac";
-  discovery["device"]["connections"][0][1] = WiFi.macAddress();
-  discovery["unique_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicBack, "", "", "", "");
-  discovery["object_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicBack, "", "", "", "");
-  discovery["availability_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", MQTT_ALIVE_TOPIC, "", "");
-  discovery["name"] = "Back";
-  discovery["icon"] = "mdi:television-ambient-light";
-  discovery["schema"] = "json";
-  discovery["state_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicBack, "", "");
-  discovery["json_attributes_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicBack, "", "");
-  discovery["command_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicBack, "/set", "");
-  discovery["brightness"] = true;
-  discovery["brightness_scale"] = MQTT_BRIGHTNESS_BACK_MAX;
-  discovery["supported_color_modes"][0] = "hs";
-  discovery["effect"] = true;
-  for (size_t i = 0; i < backlights.num_patterns; i++)
-  {
-    discovery["effect_list"][i] = backlights.patterns_str[i];
-  }
+    return MQTTPublish(concat7_into(outbuf, "homeassistant/light/", UniqueDeviceName, "/", TopicBack, "/config", "", ""), &discovery, MQTT_HOME_ASSISTANT_RETAIN_DISCOVERY_MESSAGES);
+  case 2:
+    // Use Twelve Hours.
+    discovery.clear();
+    discovery["device"]["identifiers"][0] = UniqueDeviceName;
+    discovery["device"]["manufacturer"] = DEVICE_MANUFACTURER;
+    discovery["device"]["model"] = DEVICE_MODEL;
+    discovery["device"]["name"] = DeviceNameForHA;
+    discovery["device"]["sw_version"] = FIRMWARE_VERSION;
+    discovery["device"]["hw_version"] = DEVICE_HW_VERSION;
+    discovery["device"]["connections"][0][0] = "mac";
+    discovery["device"]["connections"][0][1] = WiFi.macAddress();
+    discovery["unique_id"] = concat7_into(outbuf, UniqueDeviceName, "_", Topic12hr, "", "", "", "");
+    discovery["object_id"] = concat7_into(outbuf, UniqueDeviceName, "_", Topic12hr, "", "", "", "");
+    discovery["availability_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", MQTT_ALIVE_TOPIC, "", "");
+    discovery["entity_category"] = "config";
+    discovery["name"] = "Use Twelve Hours";
+    discovery["icon"] = "mdi:timeline-clock";
+    discovery["state_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", Topic12hr, "", "");
+    discovery["json_attributes_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", Topic12hr, "", "");
+    discovery["command_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", Topic12hr, "/set", "");
+    discovery["value_template"] = "{{ value_json.state }}";
+    discovery["state_on"] = "ON";
+    discovery["state_off"] = "OFF";
+    discovery["payload_on"] = "{\"state\":\"ON\"}";
+    discovery["payload_off"] = "{\"state\":\"OFF\"}";
 
-  delay(150);
-  if (!MQTTPublish(concat7_into(outbuf, "homeassistant/light/", UniqueDeviceName, "/", TopicBack, "/config", "", ""), &discovery, MQTT_HOME_ASSISTANT_RETAIN_DISCOVERY_MESSAGES))
-    return false;
+    return MQTTPublish(concat7_into(outbuf, "homeassistant/switch/", UniqueDeviceName, "/", Topic12hr, "/config", "", ""), &discovery, MQTT_HOME_ASSISTANT_RETAIN_DISCOVERY_MESSAGES);
+  case 3:
+    // Blank Zero Hours.
+    discovery.clear();
+    discovery["device"]["identifiers"][0] = UniqueDeviceName;
+    discovery["device"]["manufacturer"] = DEVICE_MANUFACTURER;
+    discovery["device"]["model"] = DEVICE_MODEL;
+    discovery["device"]["name"] = DeviceNameForHA;
+    discovery["device"]["sw_version"] = FIRMWARE_VERSION;
+    discovery["device"]["hw_version"] = DEVICE_HW_VERSION;
+    discovery["device"]["connections"][0][0] = "mac";
+    discovery["device"]["connections"][0][1] = WiFi.macAddress();
+    discovery["unique_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicBlank0, "", "", "", "");
+    discovery["object_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicBlank0, "", "", "", "");
+    discovery["availability_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", MQTT_ALIVE_TOPIC, "", "");
+    discovery["entity_category"] = "config";
+    discovery["name"] = "Blank Zero Hours";
+    discovery["icon"] = "mdi:keyboard-space";
+    discovery["state_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicBlank0, "", "");
+    discovery["json_attributes_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicBlank0, "", "");
+    discovery["command_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicBlank0, "/set", "");
+    discovery["value_template"] = "{{ value_json.state }}";
+    discovery["state_on"] = "ON";
+    discovery["state_off"] = "OFF";
+    discovery["payload_on"] = "{\"state\":\"ON\"}";
+    discovery["payload_off"] = "{\"state\":\"OFF\"}";
 
-  // Use Twelve Hours.
-  discovery.clear();
-  discovery["device"]["identifiers"][0] = UniqueDeviceName;
-  discovery["device"]["manufacturer"] = DEVICE_MANUFACTURER;
-  discovery["device"]["model"] = DEVICE_MODEL;
-  discovery["device"]["name"] = DeviceNameForHA;
-  discovery["device"]["sw_version"] = FIRMWARE_VERSION;
-  discovery["device"]["hw_version"] = DEVICE_HW_VERSION;
-  discovery["device"]["connections"][0][0] = "mac";
-  discovery["device"]["connections"][0][1] = WiFi.macAddress();
-  discovery["unique_id"] = concat7_into(outbuf, UniqueDeviceName, "_", Topic12hr, "", "", "", "");
-  discovery["object_id"] = concat7_into(outbuf, UniqueDeviceName, "_", Topic12hr, "", "", "", "");
-  discovery["availability_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", MQTT_ALIVE_TOPIC, "", "");
-  discovery["entity_category"] = "config";
-  discovery["name"] = "Use Twelve Hours";
-  discovery["icon"] = "mdi:timeline-clock";
-  discovery["state_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", Topic12hr, "", "");
-  discovery["json_attributes_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", Topic12hr, "", "");
-  discovery["command_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", Topic12hr, "/set", "");
-  discovery["value_template"] = "{{ value_json.state }}";
-  discovery["state_on"] = "ON";
-  discovery["state_off"] = "OFF";
-  discovery["payload_on"] = "{\"state\":\"ON\"}";
-  discovery["payload_off"] = "{\"state\":\"OFF\"}";
+    return MQTTPublish(concat7_into(outbuf, "homeassistant/switch/", UniqueDeviceName, "/", TopicBlank0, "/config", "", ""), &discovery, MQTT_HOME_ASSISTANT_RETAIN_DISCOVERY_MESSAGES);
+  case 4:
+    // Pulses per minute.
+    discovery.clear();
+    discovery["device"]["identifiers"][0] = UniqueDeviceName;
+    discovery["device"]["manufacturer"] = DEVICE_MANUFACTURER;
+    discovery["device"]["model"] = DEVICE_MODEL;
+    discovery["device"]["name"] = DeviceNameForHA;
+    discovery["device"]["sw_version"] = FIRMWARE_VERSION;
+    discovery["device"]["hw_version"] = DEVICE_HW_VERSION;
+    discovery["device"]["connections"][0][0] = "mac";
+    discovery["device"]["connections"][0][1] = WiFi.macAddress();
+    discovery["unit_of_measurement"] = "bpm"; // No device_class: HA has none that accepts bpm
+    discovery["unique_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicPulse, "", "", "", "");
+    discovery["object_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicPulse, "", "", "", "");
+    discovery["availability_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", MQTT_ALIVE_TOPIC, "", "");
+    discovery["entity_category"] = "config";
+    discovery["name"] = "Pulse, bpm";
+    discovery["icon"] = "mdi:led-on";
+    discovery["state_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicPulse, "", "");
+    discovery["json_attributes_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicPulse, "", "");
+    discovery["command_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicPulse, "/set", "");
+    discovery["command_template"] = "{\"state\":{{value}}}";
+    discovery["step"] = 1;
+    discovery["min"] = 20;
+    discovery["max"] = 120;
+    discovery["mode"] = "slider";
+    discovery["value_template"] = "{{ value_json.state }}";
 
-  delay(150);
-  if (!MQTTPublish(concat7_into(outbuf, "homeassistant/switch/", UniqueDeviceName, "/", Topic12hr, "/config", "", ""), &discovery, MQTT_HOME_ASSISTANT_RETAIN_DISCOVERY_MESSAGES))
-    return false;
+    return MQTTPublish(concat7_into(outbuf, "homeassistant/number/", UniqueDeviceName, "/", TopicPulse, "/config", "", ""), &discovery, MQTT_HOME_ASSISTANT_RETAIN_DISCOVERY_MESSAGES);
+  case 5:
+    // Breaths per minute.
+    discovery.clear();
+    discovery["device"]["identifiers"][0] = UniqueDeviceName;
+    discovery["device"]["manufacturer"] = DEVICE_MANUFACTURER;
+    discovery["device"]["model"] = DEVICE_MODEL;
+    discovery["device"]["name"] = DeviceNameForHA;
+    discovery["device"]["sw_version"] = FIRMWARE_VERSION;
+    discovery["device"]["hw_version"] = DEVICE_HW_VERSION;
+    discovery["device"]["connections"][0][0] = "mac";
+    discovery["device"]["connections"][0][1] = WiFi.macAddress();
+    discovery["unit_of_measurement"] = "bpm"; // No device_class: HA has none that accepts bpm
+    discovery["unique_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicBreath, "", "", "", "");
+    discovery["object_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicBreath, "", "", "", "");
+    discovery["availability_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", MQTT_ALIVE_TOPIC, "", "");
+    discovery["entity_category"] = "config";
+    discovery["name"] = "Breath, bpm";
+    discovery["icon"] = "mdi:cloud";
+    discovery["state_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicBreath, "", "");
+    discovery["json_attributes_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicBreath, "", "");
+    discovery["command_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicBreath, "/set", "");
+    discovery["command_template"] = "{\"state\":{{value}}}";
+    discovery["step"] = 1;
+    discovery["min"] = 5;
+    discovery["max"] = 60;
+    discovery["mode"] = "slider";
+    discovery["value_template"] = "{{ value_json.state }}";
 
-  // Blank Zero Hours.
-  discovery.clear();
-  discovery["device"]["identifiers"][0] = UniqueDeviceName;
-  discovery["device"]["manufacturer"] = DEVICE_MANUFACTURER;
-  discovery["device"]["model"] = DEVICE_MODEL;
-  discovery["device"]["name"] = DeviceNameForHA;
-  discovery["device"]["sw_version"] = FIRMWARE_VERSION;
-  discovery["device"]["hw_version"] = DEVICE_HW_VERSION;
-  discovery["device"]["connections"][0][0] = "mac";
-  discovery["device"]["connections"][0][1] = WiFi.macAddress();
-  discovery["unique_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicBlank0, "", "", "", "");
-  discovery["object_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicBlank0, "", "", "", "");
-  discovery["availability_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", MQTT_ALIVE_TOPIC, "", "");
-  discovery["entity_category"] = "config";
-  discovery["name"] = "Blank Zero Hours";
-  discovery["icon"] = "mdi:keyboard-space";
-  discovery["state_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicBlank0, "", "");
-  discovery["json_attributes_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicBlank0, "", "");
-  discovery["command_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicBlank0, "/set", "");
-  discovery["value_template"] = "{{ value_json.state }}";
-  discovery["state_on"] = "ON";
-  discovery["state_off"] = "OFF";
-  discovery["payload_on"] = "{\"state\":\"ON\"}";
-  discovery["payload_off"] = "{\"state\":\"OFF\"}";
+    return MQTTPublish(concat7_into(outbuf, "homeassistant/number/", UniqueDeviceName, "/", TopicBreath, "/config", "", ""), &discovery, MQTT_HOME_ASSISTANT_RETAIN_DISCOVERY_MESSAGES);
+  case 6:
+    // Rainbow duration.
+    discovery.clear();
+    discovery["device"]["identifiers"][0] = UniqueDeviceName;
+    discovery["device"]["manufacturer"] = DEVICE_MANUFACTURER;
+    discovery["device"]["model"] = DEVICE_MODEL;
+    discovery["device"]["name"] = DeviceNameForHA;
+    discovery["device"]["sw_version"] = FIRMWARE_VERSION;
+    discovery["device"]["hw_version"] = DEVICE_HW_VERSION;
+    discovery["device"]["connections"][0][0] = "mac";
+    discovery["device"]["connections"][0][1] = WiFi.macAddress();
+    discovery["device_class"] = "duration";
+    discovery["unit_of_measurement"] = "s";
+    discovery["unique_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicRainbow, "", "", "", "");
+    discovery["object_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicRainbow, "", "", "", "");
+    discovery["availability_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", MQTT_ALIVE_TOPIC, "", "");
+    discovery["entity_category"] = "config";
+    discovery["name"] = "Rainbow, sec";
+    discovery["icon"] = "mdi:looks";
+    discovery["state_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicRainbow, "", "");
+    discovery["json_attributes_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicRainbow, "", "");
+    discovery["command_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicRainbow, "/set", "");
+    discovery["command_template"] = "{\"state\":{{value}}}";
+    discovery["step"] = 0.1;
+    discovery["min"] = 0.2;
+    discovery["max"] = 10;
+    discovery["mode"] = "slider";
+    discovery["value_template"] = "{{ value_json.state }}";
 
-  delay(150);
-  if (!MQTTPublish(concat7_into(outbuf, "homeassistant/switch/", UniqueDeviceName, "/", TopicBlank0, "/config", "", ""), &discovery, MQTT_HOME_ASSISTANT_RETAIN_DISCOVERY_MESSAGES))
-    return false;
-
-  // Pulses per minute.
-  discovery.clear();
-  discovery["device"]["identifiers"][0] = UniqueDeviceName;
-  discovery["device"]["manufacturer"] = DEVICE_MANUFACTURER;
-  discovery["device"]["model"] = DEVICE_MODEL;
-  discovery["device"]["name"] = DeviceNameForHA;
-  discovery["device"]["sw_version"] = FIRMWARE_VERSION;
-  discovery["device"]["hw_version"] = DEVICE_HW_VERSION;
-  discovery["device"]["connections"][0][0] = "mac";
-  discovery["device"]["connections"][0][1] = WiFi.macAddress();
-  discovery["unit_of_measurement"] = "bpm"; // No device_class: HA has none that accepts bpm
-  discovery["unique_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicPulse, "", "", "", "");
-  discovery["object_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicPulse, "", "", "", "");
-  discovery["availability_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", MQTT_ALIVE_TOPIC, "", "");
-  discovery["entity_category"] = "config";
-  discovery["name"] = "Pulse, bpm";
-  discovery["icon"] = "mdi:led-on";
-  discovery["state_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicPulse, "", "");
-  discovery["json_attributes_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicPulse, "", "");
-  discovery["command_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicPulse, "/set", "");
-  discovery["command_template"] = "{\"state\":{{value}}}";
-  discovery["step"] = 1;
-  discovery["min"] = 20;
-  discovery["max"] = 120;
-  discovery["mode"] = "slider";
-  discovery["value_template"] = "{{ value_json.state }}";
-
-  delay(150);
-  if (!MQTTPublish(concat7_into(outbuf, "homeassistant/number/", UniqueDeviceName, "/", TopicPulse, "/config", "", ""), &discovery, MQTT_HOME_ASSISTANT_RETAIN_DISCOVERY_MESSAGES))
-    return false;
-
-  // Breaths per minute.
-  discovery.clear();
-  discovery["device"]["identifiers"][0] = UniqueDeviceName;
-  discovery["device"]["manufacturer"] = DEVICE_MANUFACTURER;
-  discovery["device"]["model"] = DEVICE_MODEL;
-  discovery["device"]["name"] = DeviceNameForHA;
-  discovery["device"]["sw_version"] = FIRMWARE_VERSION;
-  discovery["device"]["hw_version"] = DEVICE_HW_VERSION;
-  discovery["device"]["connections"][0][0] = "mac";
-  discovery["device"]["connections"][0][1] = WiFi.macAddress();
-  discovery["unit_of_measurement"] = "bpm"; // No device_class: HA has none that accepts bpm
-  discovery["unique_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicBreath, "", "", "", "");
-  discovery["object_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicBreath, "", "", "", "");
-  discovery["availability_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", MQTT_ALIVE_TOPIC, "", "");
-  discovery["entity_category"] = "config";
-  discovery["name"] = "Breath, bpm";
-  discovery["icon"] = "mdi:cloud";
-  discovery["state_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicBreath, "", "");
-  discovery["json_attributes_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicBreath, "", "");
-  discovery["command_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicBreath, "/set", "");
-  discovery["command_template"] = "{\"state\":{{value}}}";
-  discovery["step"] = 1;
-  discovery["min"] = 5;
-  discovery["max"] = 60;
-  discovery["mode"] = "slider";
-  discovery["value_template"] = "{{ value_json.state }}";
-
-  delay(150);
-  if (!MQTTPublish(concat7_into(outbuf, "homeassistant/number/", UniqueDeviceName, "/", TopicBreath, "/config", "", ""), &discovery, MQTT_HOME_ASSISTANT_RETAIN_DISCOVERY_MESSAGES))
-    return false;
-
-  // Rainbow duration.
-  discovery.clear();
-  discovery["device"]["identifiers"][0] = UniqueDeviceName;
-  discovery["device"]["manufacturer"] = DEVICE_MANUFACTURER;
-  discovery["device"]["model"] = DEVICE_MODEL;
-  discovery["device"]["name"] = DeviceNameForHA;
-  discovery["device"]["sw_version"] = FIRMWARE_VERSION;
-  discovery["device"]["hw_version"] = DEVICE_HW_VERSION;
-  discovery["device"]["connections"][0][0] = "mac";
-  discovery["device"]["connections"][0][1] = WiFi.macAddress();
-  discovery["device_class"] = "duration";
-  discovery["unit_of_measurement"] = "s";
-  discovery["unique_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicRainbow, "", "", "", "");
-  discovery["object_id"] = concat7_into(outbuf, UniqueDeviceName, "_", TopicRainbow, "", "", "", "");
-  discovery["availability_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", MQTT_ALIVE_TOPIC, "", "");
-  discovery["entity_category"] = "config";
-  discovery["name"] = "Rainbow, sec";
-  discovery["icon"] = "mdi:looks";
-  discovery["state_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicRainbow, "", "");
-  discovery["json_attributes_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicRainbow, "", "");
-  discovery["command_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", TopicRainbow, "/set", "");
-  discovery["command_template"] = "{\"state\":{{value}}}";
-  discovery["step"] = 0.1;
-  discovery["min"] = 0.2;
-  discovery["max"] = 10;
-  discovery["mode"] = "slider";
-  discovery["value_template"] = "{{ value_json.state }}";
-
-  delay(150);
-  if (!MQTTPublish(concat7_into(outbuf, "homeassistant/number/", UniqueDeviceName, "/", TopicRainbow, "/config", "", ""), &discovery, MQTT_HOME_ASSISTANT_RETAIN_DISCOVERY_MESSAGES))
-    return false;
-
+    return MQTTPublish(concat7_into(outbuf, "homeassistant/number/", UniqueDeviceName, "/", TopicRainbow, "/config", "", ""), &discovery, MQTT_HOME_ASSISTANT_RETAIN_DISCOVERY_MESSAGES);
+  default:
 #ifdef WEB_SETUP_PORTAL
-  if (!extraReportDiscovery(discovery, DeviceNameForHA))
+    return extraReportDiscovery(discovery, DeviceNameForHA, item - 7);
+#else
     return false;
 #endif
-
-  discovery.clear();
-  delay(120);
-  MQTTReportAvailability(MQTT_ALIVE_MSG_ONLINE); // Publish online status
-
-  return true;
+  }
 }
 
 #ifdef WEB_SETUP_PORTAL
@@ -1433,54 +1423,54 @@ static void extraSubscribe()
   }
 }
 
-static bool extraReportDiscovery(JsonDocument &discovery, const char *deviceName)
+static uint8_t extraDiscoveryCount() { return NUM_EXTRAS; }
+
+static bool extraReportDiscovery(JsonDocument &discovery, const char *deviceName, uint8_t i)
 {
-  for (uint8_t i = 0; i < NUM_EXTRAS; i++)
+  if (i >= NUM_EXTRAS)
+    return false;
+  const ExtraEntity &e = extras[i];
+  discovery.clear();
+  discovery["device"]["identifiers"][0] = UniqueDeviceName;
+  discovery["device"]["manufacturer"] = DEVICE_MANUFACTURER;
+  discovery["device"]["model"] = DEVICE_MODEL;
+  discovery["device"]["name"] = deviceName;
+  discovery["device"]["sw_version"] = FIRMWARE_VERSION;
+  discovery["device"]["hw_version"] = DEVICE_HW_VERSION;
+  discovery["device"]["connections"][0][0] = "mac";
+  discovery["device"]["connections"][0][1] = WiFi.macAddress();
+
+  snprintf(extraBuf, sizeof(extraBuf), "%s_%s", UniqueDeviceName, e.key);
+  discovery["unique_id"] = extraBuf;
+  discovery["object_id"] = extraBuf;
+  discovery["availability_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", MQTT_ALIVE_TOPIC, "", "");
+  discovery["entity_category"] = "config";
+  discovery["name"] = e.name;
+  discovery["icon"] = e.icon;
+  discovery["state_topic"] = extraTopic(i, "");
+  discovery["command_topic"] = extraTopic(i, "/set");
+  discovery["value_template"] = "{{ value_json.state }}";
+  if (e.kind == XSwitch)
   {
-    const ExtraEntity &e = extras[i];
-    discovery.clear();
-    discovery["device"]["identifiers"][0] = UniqueDeviceName;
-    discovery["device"]["manufacturer"] = DEVICE_MANUFACTURER;
-    discovery["device"]["model"] = DEVICE_MODEL;
-    discovery["device"]["name"] = deviceName;
-    discovery["device"]["sw_version"] = FIRMWARE_VERSION;
-    discovery["device"]["hw_version"] = DEVICE_HW_VERSION;
-    discovery["device"]["connections"][0][0] = "mac";
-    discovery["device"]["connections"][0][1] = WiFi.macAddress();
-
-    snprintf(extraBuf, sizeof(extraBuf), "%s_%s", UniqueDeviceName, e.key);
-    discovery["unique_id"] = extraBuf;
-    discovery["object_id"] = extraBuf;
-    discovery["availability_topic"] = concat7_into(outbuf, MQTT_ROOT_TOPIC, "/", UniqueDeviceName, "/", MQTT_ALIVE_TOPIC, "", "");
-    discovery["entity_category"] = "config";
-    discovery["name"] = e.name;
-    discovery["icon"] = e.icon;
-    discovery["state_topic"] = extraTopic(i, "");
-    discovery["command_topic"] = extraTopic(i, "/set");
-    discovery["value_template"] = "{{ value_json.state }}";
-    if (e.kind == XSwitch)
-    {
-      discovery["state_on"] = "ON";
-      discovery["state_off"] = "OFF";
-      discovery["payload_on"] = "{\"state\":\"ON\"}";
-      discovery["payload_off"] = "{\"state\":\"OFF\"}";
-    }
-    else
-    {
-      discovery["command_template"] = "{\"state\":{{value}}}";
-      discovery["min"] = e.min;
-      discovery["max"] = e.max;
-      discovery["step"] = e.step;
-      discovery["mode"] = e.mode;
-      if (e.unit)
-        discovery["unit_of_measurement"] = e.unit;
-    }
-
-    delay(150);
-    snprintf(extraBuf, sizeof(extraBuf), "homeassistant/%s/%s/%s/config", e.kind == XSwitch ? "switch" : "number", UniqueDeviceName, e.key);
-    if (!MQTTPublish(extraBuf, &discovery, MQTT_HOME_ASSISTANT_RETAIN_DISCOVERY_MESSAGES))
-      return false;
+    discovery["state_on"] = "ON";
+    discovery["state_off"] = "OFF";
+    discovery["payload_on"] = "{\"state\":\"ON\"}";
+    discovery["payload_off"] = "{\"state\":\"OFF\"}";
   }
+  else
+  {
+    discovery["command_template"] = "{\"state\":{{value}}}";
+    discovery["min"] = e.min;
+    discovery["max"] = e.max;
+    discovery["step"] = e.step;
+    discovery["mode"] = e.mode;
+    if (e.unit)
+      discovery["unit_of_measurement"] = e.unit;
+  }
+
+  snprintf(extraBuf, sizeof(extraBuf), "homeassistant/%s/%s/%s/config", e.kind == XSwitch ? "switch" : "number", UniqueDeviceName, e.key);
+  if (!MQTTPublish(extraBuf, &discovery, MQTT_HOME_ASSISTANT_RETAIN_DISCOVERY_MESSAGES))
+    return false;
   return true;
 }
 

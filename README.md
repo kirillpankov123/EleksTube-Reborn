@@ -4,7 +4,7 @@
 
 Unofficial firmware for the **EleksTube IPS PR1** (Gen2, ESP32, 4 MB). Four screens show hours and minutes. Use the other two for a weekday strip and a monthly calendar, or bring the seconds back.
 
-**1.4.0-rc1** · Release candidate
+**[Download 1.4.0](https://github.com/kirillpankov123/EleksTube-Reborn/releases/tag/v1.4.0)** · [USB installation](#usb) · [Test coverage](#tested)
 
 > [!WARNING]
 > **Tested on a single EleksTube IPS PR1 (Gen2, 4 MB). Flash at your own risk.**
@@ -69,27 +69,58 @@ Scroll through Pixel palettes and the digits change colour as you go. Pick the c
 
 **A** opens a setting and confirms your selection. **B** and **C** move through the menu or change a value. **D** takes you back one level. The clock saves your settings when you exit the menu.
 
-## Build
-
-There is no published release yet. Use Python, Bash and PlatformIO. Run these commands in a Python virtual environment at the root of a fresh checkout. Keep any existing custom `_USER_DEFINES.h`.
-
-```bash
-python -m pip install platformio 'esptool>=5,<6'
-cp -n 'include/_USER_DEFINES - empty.h' include/_USER_DEFINES.h
-pio run -e EleksTube_Gen2
-bash tools/make_release_bins.sh EleksTube_Gen2 release
-```
+<a id="usb"></a>
 
 ## First installation over USB
 
-**Tested on hardware** — clean USB installation, opening and closing web setup, offline startup from the RTC and switching through all six faces. Wi-Fi setup, MQTT and crash recovery still need testing on this build.
+Download **`EleksTube_Gen2_v1.4.0_full.bin`** and **`SHA256SUMS`** from [Releases](https://github.com/kirillpankov123/EleksTube-Reborn/releases/tag/v1.4.0). Put both files in one folder and open a terminal there. Install Python 3, connect the clock with a USB data cable and close other applications using its serial port. You may need a CH340 driver.
 
-**Flashing erases the entire device.** Check the model and flash size first. The factory firmware is tied to your clock. Keep two matching backups outside the repository. They may contain passwords. Never share them.
+**Check the model and flash size — PR1 Gen2, 4 MB.** The factory firmware is tied to your clock. Keep both backups private and safe. They may contain passwords. Stop on any error. Do not proceed until you see `Backup OK`.
 
-On macOS or Linux, replace `/dev/ttyUSB0` with your serial port. On macOS, look for a name starting with `/dev/cu.`. Stop if either read fails, either file is not 4,194,304 bytes or the copies differ.
+<details>
+<summary><b>Windows · PowerShell</b></summary>
+
+Find the clock under Ports (COM & LPT) in Device Manager. Replace `COM5` with that port. The Windows commands use esptool 5 syntax and have not been tested on Windows.
+
+```powershell
+$Port = 'COM5'
+$Image = 'EleksTube_Gen2_v1.4.0_full.bin'
+$ErrorActionPreference = 'Stop'
+$Expected = (Get-Content .\SHA256SUMS | Where-Object { $_.EndsWith("  $Image") }) -split '\s+'
+if ((Get-FileHash $Image -Algorithm SHA256).Hash -ne $Expected[0]) { throw 'Image checksum mismatch' }
+py -m pip install 'esptool>=5,<6'
+if ($LASTEXITCODE) { throw 'Installation failed' }
+$Backup = Join-Path $HOME ("EleksTube-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $Backup -ErrorAction Stop
+foreach ($Name in 'a.bin','b.bin') {
+    $File = Join-Path $Backup $Name
+    py -m esptool --chip esp32 --port $Port --baud 115200 --after no-reset read-flash 0x0 0x400000 $File
+    if ($LASTEXITCODE -or (Get-Item $File).Length -ne 4194304) { throw 'Backup failed' }
+}
+if ((Get-FileHash "$Backup\a.bin").Hash -ne (Get-FileHash "$Backup\b.bin").Hash) { throw 'Backups differ' }
+"Backup OK — $Backup"
+```
+
+Only after **Backup OK**, run the following command in the same terminal. It erases the entire flash.
+
+```powershell
+py -m esptool --chip esp32 --port $Port --baud 115200 write-flash --erase-all 0x0 $Image
+```
+
+</details>
+
+<details>
+<summary><b>macOS · Linux</b></summary>
+
+Replace `/dev/ttyUSB0` with your port. On macOS, look for a name starting with `/dev/cu.`. Use Bash or Zsh.
 
 ```bash
 PORT='/dev/ttyUSB0'
+IMAGE='EleksTube_Gen2_v1.4.0_full.bin'
+python3 -m venv .venv &&
+source .venv/bin/activate &&
+python -m pip install 'esptool>=5,<6' &&
+python -c 'import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); sys.exit(0 if hashlib.sha256(p.read_bytes()).hexdigest()+"  "+p.name in pathlib.Path("SHA256SUMS").read_text().splitlines() else "Image checksum mismatch")' "$IMAGE" &&
 BACKUP=$(mktemp -d "$HOME/EleksTube-backup.XXXXXXXX") &&
 echo "$BACKUP" &&
 python -m esptool --chip esp32 --port "$PORT" --baud 115200 --after no-reset read-flash 0x0 0x400000 "$BACKUP/a.bin" &&
@@ -98,15 +129,36 @@ test "$(wc -c < "$BACKUP/a.bin")" -eq 4194304 &&
 cmp "$BACKUP/a.bin" "$BACKUP/b.bin" && echo 'Backup OK'
 ```
 
-Only after **Backup OK** appears, run this in the same shell
+Only after **Backup OK**, run the following command in the same terminal. It erases the entire flash.
 
 ```bash
-python -m esptool --chip esp32 --port "$PORT" --baud 115200 write-flash --erase-all 0x0 release/EleksTube_Gen2_v1.4.0-rc1_full.bin
+python -m esptool --chip esp32 --port "$PORT" --baud 115200 write-flash --erase-all 0x0 "$IMAGE"
 ```
+
+</details>
 
 When **WEB SETUP** appears, join the Wi-Fi network shown on the clock with your phone and open `http://192.168.4.1`. The setup network is open, so use it in a trusted location. Enter a 2.4 GHz Wi-Fi network and select **Save and restart**. MQTT is optional. For offline use, select **Close without changes**. Reopen web setup from the clock menu.
 
-To restore your backup in the same shell, replace the path to `*_full.bin` in the write command with `"$BACKUP/a.bin"`. Only restore a dump from this device.
+To restore the original firmware, replace the last argument of the write command with the full path to your own `a.bin` in quotes. Only use a backup from this clock.
+
+<a id="tested"></a>
+
+## Test coverage
+
+- On one PR1, the 1.4.0 release candidate passed a clean USB install, web setup, offline startup, switching through all six clock faces and restoring the original backup.
+- A separate 1.4.0 test build on the same clock connected to Wi-Fi, NTP and MQTT with certificate verification, then fell back to Neon after two induced crashes. The downloadable image excludes the fault injection, personal settings and broker certificate.
+- The simulator passed 1,057 checks. No 24-hour soak test or testing on other revisions was performed.
+
+## Build
+
+Use Python, Bash and PlatformIO. Run these commands in a Python virtual environment at the root of a fresh checkout. Keep any existing custom `_USER_DEFINES.h`.
+
+```bash
+python -m pip install platformio 'esptool>=5,<6'
+cp -n 'include/_USER_DEFINES - empty.h' include/_USER_DEFINES.h
+pio run -e EleksTube_Gen2
+bash tools/make_release_bins.sh EleksTube_Gen2 release
+```
 
 ## Networking and diagnostics
 

@@ -988,13 +988,15 @@ void loop()
   uint32_t millis_at_top = millis();
 
   // Do all the maintenance work.
-  WifiReconnect(); // If not connected to WiFi, attempt to reconnect
+  const bool browsingMenu = menu.getState() != Menu::idle;
+  if (!browsingMenu)
+    WifiReconnect();
 #ifdef WEB_SETUP_PORTAL
   hax.loop(); // delayed save of changed runtime settings
 #endif
 
 #if defined(MQTT_PLAIN_ENABLED) || defined(MQTT_HOME_ASSISTANT)
-  MQTTLoopFrequently();
+  MQTTLoopFrequently(!browsingMenu);
 
   bool MQTTCommandReceived =
       MQTTCommandMainPowerReceived ||
@@ -1288,6 +1290,7 @@ void loop()
   checkUpdateGeoLocNeeded(); // Check if it is time to update geolocation based timezone offset (just once per day)
 #endif
 
+  static uint32_t menu_refresh_ms = 0;
   // Menu: apply the change of the current item, then draw the menu across all six tubes (MenuView).
   if (menu.stateChanged() && tfts.isEnabled())
   {
@@ -1468,11 +1471,11 @@ void loop()
       }
 #endif
       menuRedraw(MenuView::ALL_TUBES);
+      menu_refresh_ms = millis(); // both previews were just rendered
     }
   } // if (menu.stateChanged())
 
   // While the menu is open: refresh the live previews (seconds panel, local time) and follow brightness / night red.
-  static uint32_t menu_refresh_ms = 0;
   if (menu_view.isOpen() && menu.getState() != Menu::idle && millis() - menu_refresh_ms > 1000)
   {
     menu_refresh_ms = millis();
@@ -1493,7 +1496,8 @@ void loop()
 #endif
 
 #ifdef GEOLOCATION_ENABLED
-      processGeoLocUpdate();
+      if (menu.getState() == Menu::idle)
+        processGeoLocUpdate();
 #endif // GEOLOCATION_ENABLED
       // Sleep for up to 20ms, less if we've spent time doing stuff above.
       time_in_loop = millis() - millis_at_top;

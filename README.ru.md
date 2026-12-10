@@ -4,7 +4,7 @@
 
 Неофициальная прошивка для **EleksTube IPS PR1** (Gen2, ESP32, 4 МБ). На четырёх экранах часы и минуты. На двух оставшихся можно, например, подсветить сегодняшний день недели и показать календарь на месяц. Секунды тоже можно вернуть.
 
-**1.4.0-rc1** · Релиз-кандидат
+**[Скачать 1.4.0](https://github.com/kirillpankov123/EleksTube-Reborn/releases/tag/v1.4.0)** · [Установка по USB](#usb) · [Что проверено](#tested)
 
 > [!WARNING]
 > **Прошивка проверена только на одном экземпляре EleksTube IPS PR1 (Gen2, 4 МБ). Устанавливаешь на свой страх и риск.**
@@ -69,27 +69,58 @@
 
 **A** открывает пункт и подтверждает выбор. **B** и **C** листают пункты и меняют значения. **D** возвращает на шаг назад. При выходе из меню часы сохраняют настройки.
 
-## Как собрать
-
-Готовый релиз пока не опубликован. Для сборки нужны Python, Bash и PlatformIO. Выполни команды из корня свежей копии проекта в виртуальном окружении Python. Если уже есть свой `_USER_DEFINES.h`, сохрани его.
-
-```bash
-python -m pip install platformio 'esptool>=5,<6'
-cp -n 'include/_USER_DEFINES - empty.h' include/_USER_DEFINES.h
-pio run -e EleksTube_Gen2
-bash tools/make_release_bins.sh EleksTube_Gen2 release
-```
+<a id="usb"></a>
 
 ## Первая установка по USB
 
-**Проверили на часах** — чистую установку по USB, открытие и закрытие страницы настройки, запуск без сети от встроенных часов и переключение всех шести циферблатов. Подключение к Wi-Fi, MQTT и восстановление после сбоя в этой сборке ещё не проверяли.
+Скачай из [Releases](https://github.com/kirillpankov123/EleksTube-Reborn/releases/tag/v1.4.0) два файла — **`EleksTube_Gen2_v1.4.0_full.bin`** и **`SHA256SUMS`**. Положи их в одну папку и открой в ней терминал. Установи Python 3 и подключи часы USB-кабелем с передачей данных. Закрой программы, которые занимают порт часов. Для некоторых устройств нужен драйвер CH340.
 
-**Запись сотрёт всю память часов.** Сначала проверь модель и размер памяти. Заводская прошивка привязана к конкретным часам. Сохрани две совпадающие копии в отдельной папке вне репозитория. Они могут содержать пароли. Никому их не отправляй.
+**Проверь модель и размер памяти — PR1 Gen2, 4 МБ.** Заводская прошивка привязана к твоим часам. Сохрани обе резервные копии в надёжном месте. В них могут быть пароли. При любой ошибке остановись. Не продолжай, пока не увидишь `Backup OK`.
 
-Команды для macOS и Linux. Замени `/dev/ttyUSB0` в первой строке на порт своих часов. На macOS он обычно начинается с `/dev/cu.`. Если чтение прервалось, размер отличается от 4 194 304 байт или файлы расходятся, остановись.
+<details>
+<summary><b>Windows · PowerShell</b></summary>
+
+В диспетчере устройств найди порт часов в разделе «Порты (COM и LPT)». Замени `COM5` на свой порт. Команды для Windows подготовлены по синтаксису esptool 5, на Windows их не проверяли.
+
+```powershell
+$Port = 'COM5'
+$Image = 'EleksTube_Gen2_v1.4.0_full.bin'
+$ErrorActionPreference = 'Stop'
+$Expected = (Get-Content .\SHA256SUMS | Where-Object { $_.EndsWith("  $Image") }) -split '\s+'
+if ((Get-FileHash $Image -Algorithm SHA256).Hash -ne $Expected[0]) { throw 'Image checksum mismatch' }
+py -m pip install 'esptool>=5,<6'
+if ($LASTEXITCODE) { throw 'Installation failed' }
+$Backup = Join-Path $HOME ("EleksTube-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $Backup -ErrorAction Stop
+foreach ($Name in 'a.bin','b.bin') {
+    $File = Join-Path $Backup $Name
+    py -m esptool --chip esp32 --port $Port --baud 115200 --after no-reset read-flash 0x0 0x400000 $File
+    if ($LASTEXITCODE -or (Get-Item $File).Length -ne 4194304) { throw 'Backup failed' }
+}
+if ((Get-FileHash "$Backup\a.bin").Hash -ne (Get-FileHash "$Backup\b.bin").Hash) { throw 'Backups differ' }
+"Backup OK — $Backup"
+```
+
+Только после **Backup OK** выполни в том же терминале следующую команду. Она сотрёт всю память часов.
+
+```powershell
+py -m esptool --chip esp32 --port $Port --baud 115200 write-flash --erase-all 0x0 $Image
+```
+
+</details>
+
+<details>
+<summary><b>macOS · Linux</b></summary>
+
+Замени `/dev/ttyUSB0` на свой порт. На macOS он обычно начинается с `/dev/cu.`. Команды рассчитаны на Bash или Zsh.
 
 ```bash
 PORT='/dev/ttyUSB0'
+IMAGE='EleksTube_Gen2_v1.4.0_full.bin'
+python3 -m venv .venv &&
+source .venv/bin/activate &&
+python -m pip install 'esptool>=5,<6' &&
+python -c 'import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); sys.exit(0 if hashlib.sha256(p.read_bytes()).hexdigest()+"  "+p.name in pathlib.Path("SHA256SUMS").read_text().splitlines() else "Image checksum mismatch")' "$IMAGE" &&
 BACKUP=$(mktemp -d "$HOME/EleksTube-backup.XXXXXXXX") &&
 echo "$BACKUP" &&
 python -m esptool --chip esp32 --port "$PORT" --baud 115200 --after no-reset read-flash 0x0 0x400000 "$BACKUP/a.bin" &&
@@ -98,15 +129,36 @@ test "$(wc -c < "$BACKUP/a.bin")" -eq 4194304 &&
 cmp "$BACKUP/a.bin" "$BACKUP/b.bin" && echo 'Backup OK'
 ```
 
-Только после сообщения **Backup OK** выполни в том же терминале
+Только после **Backup OK** выполни в том же терминале следующую команду. Она сотрёт всю память часов.
 
 ```bash
-python -m esptool --chip esp32 --port "$PORT" --baud 115200 write-flash --erase-all 0x0 release/EleksTube_Gen2_v1.4.0-rc1_full.bin
+python -m esptool --chip esp32 --port "$PORT" --baud 115200 write-flash --erase-all 0x0 "$IMAGE"
 ```
+
+</details>
 
 Когда увидишь **WEB SETUP**, подключись телефоном к сети с экрана часов и открой `http://192.168.4.1`. Сеть настройки открытая. Настраивай часы в безопасном месте. Укажи Wi-Fi 2,4 ГГц и нажми **Save and restart**. MQTT можно оставить пустым. Для работы без сети выбери **Close without changes**. Вернуться к настройке можно через меню часов.
 
-Для восстановления в той же сессии замени путь к `*_full.bin` в команде записи на `"$BACKUP/a.bin"`. Используй только копию с этих часов.
+Чтобы вернуть исходную прошивку, в команде записи замени последний аргумент на полный путь к своему файлу `a.bin` в кавычках. Используй только резервную копию с этих часов.
+
+<a id="tested"></a>
+
+## Что проверено
+
+- На одном PR1 с кандидатом 1.4.0 проверили чистую установку по USB, страницу настройки, запуск без сети, все шесть циферблатов и восстановление резервной копии.
+- На том же устройстве в отдельной тестовой сборке 1.4.0 проверили Wi-Fi, NTP, MQTT с проверкой сертификата и переход на Neon после двух сбоев. В готовом образе нет тестовых сбоев, личных настроек и сертификата брокера.
+- В симуляторе прошли 1 057 проверок. Суточный прогон не проводили. Другие ревизии не проверяли.
+
+## Как собрать
+
+Для сборки нужны Python, Bash и PlatformIO. Выполни команды из корня свежей копии проекта в виртуальном окружении Python. Если уже есть свой `_USER_DEFINES.h`, сохрани его.
+
+```bash
+python -m pip install platformio 'esptool>=5,<6'
+cp -n 'include/_USER_DEFINES - empty.h' include/_USER_DEFINES.h
+pio run -e EleksTube_Gen2
+bash tools/make_release_bins.sh EleksTube_Gen2 release
+```
 
 ## Сеть и диагностика
 

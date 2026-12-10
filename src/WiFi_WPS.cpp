@@ -72,7 +72,7 @@ void WiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info)
       Serial.print("WiFi lost connection. Reason: ");
       Serial.println(info.wifi_sta_disconnected.reason);
     }
-    WifiReconnect();
+    // The main loop handles retries outside the menu, not this event callback.
     break;
 #ifdef WIFI_USE_WPS // WPS code
   case ARDUINO_EVENT_WPS_ER_SUCCESS:
@@ -294,10 +294,16 @@ void WifiReconnect()
 
   if ((WifiState == disconnected) && ((millis() - TimeOfWifiReconnectAttempt) > WifiReconnectIntervalMs))
   {
+#ifdef WEB_SETUP_PORTAL
+    // Closing first-run setup without credentials is a valid offline mode.
+    if (!wifiHasSavedCredentials())
+    {
+      TimeOfWifiReconnectAttempt = millis();
+      return;
+    }
+#endif
     Serial.println("Attempting WiFi reconnection...");
     WifiReconnectInProgress = true;
-    WiFi.disconnect(false, false);
-    delay(200);
     WiFi.begin();
     TimeOfWifiReconnectAttempt = millis();
     WifiReconnectIntervalMs = min(WifiReconnectIntervalMs * 2, WifiReconnectIntervalMaxMs);

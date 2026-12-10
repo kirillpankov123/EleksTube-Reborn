@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install platformio esptool
+      - run: pip install platformio 'esptool>=5,<6'
       - name: Build
         run: |
           cp "include/_USER_DEFINES - empty.h" include/_USER_DEFINES.h
@@ -29,10 +29,17 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: true
           files: |
             release/*.bin
             release/SHA256SUMS
           body: |
+            **First install / Первая установка** — `EleksTube_Gen2_${{ github.ref_name }}_full.bin` + `SHA256SUMS`. [English guide](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/README.md#usb) · [Инструкция на русском](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/README.ru.md#usb)
+
+            Six clock faces, configurable widgets, night mode, nine animated effects and a six-screen menu. The source includes the WebAssembly simulator. The web remote is separate. OTA is disabled in this build.
+
+            Шесть циферблатов, виджеты, ночной режим, девять заставок и меню на всех шести экранах. Исходники симулятора входят в проект. Веб-пульт в этот релиз не входит. Обновление по Wi-Fi в готовой сборке выключено.
+
             **EleksTube IPS PR1 (Gen2, 4 MB) only. Flash at your own risk.**
             Hardware testing is limited to one clock. A clean install erases firmware and settings. Check the revision and verify two full backups of your own device first. The clock may fail to boot if flashing is interrupted.
 

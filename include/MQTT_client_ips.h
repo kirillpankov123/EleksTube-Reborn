@@ -95,7 +95,7 @@ extern uint8_t MQTTStatusBreathBpm;
 extern float MQTTStatusRainbowSec;
 
 bool MQTTStart(bool restart);
-void MQTTLoopFrequently();
+void MQTTLoopFrequently(bool allowReconnect);
 void MQTTLoopInFreeTime();
 void MQTTReportBackEverything(bool force);
 
