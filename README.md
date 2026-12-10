@@ -15,9 +15,11 @@ Unofficial firmware for the **EleksTube IPS PR1** (Gen2, ESP32, 4 MB). Four scre
 - Dim the digits on a schedule and optionally switch to red at night.
 - Nine animations span all six screens. An RGB LED behind each display shines backwards and follows the animation.
 
-| Waves | Jelly | Rocket |
+| Waves | Aurora | Rocket |
 |:---:|:---:|:---:|
-| ![Waves](docs/img/waves.gif) | ![Jelly](docs/img/jelly.gif) | ![Rocket](docs/img/rocket.gif) |
+| ![Waves](docs/img/waves.gif) | ![Aurora](docs/img/aurora.gif) | ![Rocket](docs/img/rocket.gif) |
+
+![Six clock faces and side widget options](docs/img/faces-widgets.png)
 
 <details>
 <summary>Clock faces, effects and on-device menu in the simulator</summary>
