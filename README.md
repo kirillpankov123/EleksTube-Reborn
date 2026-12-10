@@ -4,7 +4,14 @@
 
 Unofficial firmware for the **EleksTube IPS PR1** (Gen2, ESP32, 4 MB). Four screens show hours and minutes. Use the other two for a weekday strip and a monthly calendar, or bring the seconds back.
 
-**1.4.0-rc1** · Release candidate. On one PR1 we verified a clean USB install, opening and closing web setup, offline startup from the RTC and switching through all six faces. Wi-Fi setup, MQTT and crash recovery still need testing on this build. Other revisions are untested.
+**1.4.0-rc1** · Release candidate
+
+> [!WARNING]
+> **Tested on a single EleksTube IPS PR1 (Gen2, 4 MB). Flash at your own risk.**
+>
+> A clean install erases the factory firmware and settings. Flashing the wrong revision or interrupting a write may leave the clock unable to boot. First make and verify two full backups of your own clock. Without them, restoring the factory firmware may be impossible.
+>
+> The firmware is provided as is, without warranty to the extent permitted by law. See [GPL-3.0 sections 15–17](LICENSE#L589-L619) for warranty and liability terms.
 
 ![EleksTube PR1 · VFD](docs/img/pr1-vfd.jpg)
 
@@ -42,6 +49,8 @@ bash tools/make_release_bins.sh EleksTube_Gen2 release
 ```
 
 ## First installation over USB
+
+**Tested on hardware** — clean USB installation, opening and closing web setup, offline startup from the RTC and switching through all six faces. Wi-Fi setup, MQTT and crash recovery still need testing on this build.
 
 **Flashing erases the entire device.** Check the model and flash size first. The factory firmware is tied to your clock. Keep two matching backups outside the repository. They may contain passwords. Never share them.
 
@@ -82,7 +91,7 @@ bash sim/build.sh sim/out
 node tests/smoke.mjs sim/out/pr1sim.js
 ```
 
-Reborn is a modified version of EleksTubeHAX dated 11 December 2026. Changes include rendering, widgets, menus and network setup. This project is independent of EleksMaker. No warranty. Flash at your own risk.
+Reborn is a modified version of EleksTubeHAX dated 11 December 2026. Changes include rendering, widgets, menus and network setup. This project is independent of EleksMaker.
 
 ## Credits and license
 

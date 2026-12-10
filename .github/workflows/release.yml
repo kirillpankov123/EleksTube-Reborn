@@ -32,6 +32,14 @@ jobs:
           files: |
             release/*.bin
             release/SHA256SUMS
+          body: |
+            **EleksTube IPS PR1 (Gen2, 4 MB) only. Flash at your own risk.**
+            Hardware testing is limited to one clock. A clean install erases firmware and settings. Check the revision and verify two full backups of your own device first. The clock may fail to boot if flashing is interrupted.
+
+            **Только для EleksTube IPS PR1 (Gen2, 4 МБ). Установка на свой страх и риск.**
+            Проверяли на одном экземпляре. Чистая установка стирает прошивку и настройки. Проверь ревизию и сделай две проверенные копии памяти своих часов. При обрыве записи часы могут перестать загружаться.
+
+            [Installation](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/README.md) · [Инструкция](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/README.ru.md) · [Warranty and liability / Гарантии и ответственность (GPL-3.0 §§ 15–17)](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}/LICENSE#L589-L619)
           generate_release_notes: true
       - name: Keep the files of a manual run
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
