@@ -1,0 +1,8 @@
+{
+  "name": "esp32-guard",
+  "version": "1.0.0",
+  "description": "Crash report over WiFi, boot-loop guard (safe mode) and hang watchdog for ESP32 Arduino",
+  "frameworks": "arduino",
+  "platforms": "espressif32",
+  "license": "MIT"
+}

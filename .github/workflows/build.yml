@@ -1,0 +1,36 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    name: Firmware (EleksTube_Gen2) + simulator smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install PlatformIO
+        run: pip install platformio
+      - name: Build the firmware with the empty defines template
+        run: |
+          cp "include/_USER_DEFINES - empty.h" include/_USER_DEFINES.h
+          pio run -e EleksTube_Gen2
+      - name: Install Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 3.1.64
+      - name: Build the simulator and run the smoke test
+        run: |
+          bash sim/build.sh sim/out
+          node tests/smoke.mjs sim/out/pr1sim.js

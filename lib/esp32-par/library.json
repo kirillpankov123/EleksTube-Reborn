@@ -1,0 +1,8 @@
+{
+  "name": "esp32-par",
+  "version": "1.0.0",
+  "description": "Two-core fork/join (par::run2) and an SPI mutex for ESP32 Arduino; sequential fallback in a simulator",
+  "frameworks": "arduino",
+  "platforms": "espressif32",
+  "license": "MIT"
+}

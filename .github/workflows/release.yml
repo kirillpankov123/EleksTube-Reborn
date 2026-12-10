@@ -1,0 +1,41 @@
+name: Release
+
+# Push a tag like v1.4.0: builds with the EMPTY defines template (no secrets)
+# and attaches the files for the first flash (full image) and for updates (app only).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install platformio esptool
+      - name: Build
+        run: |
+          cp "include/_USER_DEFINES - empty.h" include/_USER_DEFINES.h
+          pio run -e EleksTube_Gen2
+      - name: Collect release files
+        run: bash tools/make_release_bins.sh EleksTube_Gen2 release
+      - name: Publish
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/*.bin
+            release/SHA256SUMS
+          generate_release_notes: true
+      - name: Keep the files of a manual run
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: release/

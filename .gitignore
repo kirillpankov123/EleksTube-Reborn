@@ -1,0 +1,56 @@
+# Created by https://www.toptal.com/developers/gitignore/api/platformio,visualstudiocode
+# Edit at https://www.toptal.com/developers/gitignore?templates=platformio,visualstudiocode
+
+### PlatformIO ###
+.pioenvs
+.piolibdeps
+.clang_complete
+.gcc-flags.json
+.pio
+
+### VisualStudioCode ###
+.vscode/*
+# .vscode/settings.json is a local preference (machine-specific paths) and stays ignored
+!.vscode/tasks.json
+#!.vscode/launch.json
+!.vscode/extensions.json
+!.vscode/*.code-snippets
+
+### Local History for Visual Studio Code ###
+.history
+
+### Built Visual Studio Code Extensions ###
+*.vsix
+
+### VisualStudioCode Patch ###
+.ionide
+
+# Ignore Python bytecode files and cache directories.
+*.pyc
+__pycache__
+
+# End of https://www.toptal.com/developers/gitignore/api/platformio,visualstudiocode
+
+# Exclude personal settings for the project (wifi credentials, etc.).
+include/_USER_DEFINES.h
+
+# Ignore "act" files (GitHub Actions locally).
+.act_artifacts
+.actrc
+.act
+sim/out/
+release/
+
+# Configuration and files generated during local builds
+include/MqttCaPrivate.h
+lib/modified_TFT_eSPI/_USER_DEFINES.h
+lib/modified_TFT_eSPI/User_Setup.h
+.env*
+.DS_Store
+*.bin
+*.elf
+*.map
+*.log
+*.pem
+*.key
+*.dump

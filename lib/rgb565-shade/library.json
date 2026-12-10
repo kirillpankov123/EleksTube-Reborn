@@ -1,0 +1,8 @@
+{
+  "name": "rgb565-shade",
+  "version": "1.0.0",
+  "description": "Integer/LUT colour pipeline for RGB565 panels: Bayer dither, night tint, level, black cut",
+  "frameworks": "*",
+  "platforms": "*",
+  "license": "MIT"
+}
