@@ -53,13 +53,21 @@ An RGB LED behind each display shines backwards, casting a halo around the scree
 | ![Waves](docs/img/waves.gif) | ![Aurora](docs/img/aurora.gif) | ![Rocket](docs/img/rocket.gif) |
 
 <details>
-<summary>Clock faces, effects and on-device menu in the simulator</summary>
+<summary>All six clock faces and nine effects in the simulator</summary>
 
-![Neon · LED · VFD · Thin · CRT · Pixel](docs/img/overview.png)
-
-![Menu](docs/img/on-device-menu.png)
+![Clock faces and effects](docs/img/overview.png)
 
 </details>
+
+### One menu across six screens
+
+Press **A** and each screen gets a job. From left to right, the first three show what the four buttons do, which setting you're on and the available options. The next two preview your changes. The last one explains the selected option.
+
+Scroll through Pixel palettes and the digits change colour as you go. Pick the calendar and a diagram shows which tube it will appear in. Night mode even has a little clock dial showing the selected hours.
+
+![Four menu examples in the simulator — Pixel palette, calendar placement, brightness and night mode](docs/img/on-device-menu.png)
+
+**A** opens a setting and confirms your selection. **B** and **C** move through the menu or change a value. **D** takes you back one level. The clock saves your settings when you exit the menu.
 
 ## Build
 
